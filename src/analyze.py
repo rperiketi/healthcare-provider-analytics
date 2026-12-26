@@ -51,14 +51,24 @@ def spearman(x: pd.Series, y: pd.Series) -> tuple[float, float, int]:
     rho, p = stats.spearmanr(x[mask], y[mask])
     return float(rho), float(p), int(mask.sum())
 
-
 def describe_corr(rho: float, p: float) -> str:
-    strength = ("negligible" if abs(rho) < 0.1 else "weak" if abs(rho) < 0.3
-                else "moderate" if abs(rho) < 0.5 else "strong")
-    direction = "positive" if rho > 0 else "negative"
-    sig = "statistically significant" if p < 0.05 else "not statistically significant"
-    return f"{strength} {direction} (rho = {rho:.2f}, p = {p:.3f}, {sig} at 0.05)"
+    strength = (
+        "negligible" if abs(rho) < 0.1
+        else "weak" if abs(rho) < 0.3
+        else "moderate" if abs(rho) < 0.5
+        else "strong"
+    )
 
+    direction = "positive" if rho > 0 else "negative"
+
+    sig = (
+        "statistically significant" if p < 0.05
+        else "not statistically significant"
+    )
+
+    p_text = "p < 0.001" if p < 0.001 else f"p = {p:.3f}"
+
+    return f"{strength} {direction} (rho = {rho:.2f}, {p_text}, {sig} at 0.05)"
 
 def pct_rank(s: pd.Series, ascending: bool = True) -> pd.Series:
     """Same definition as SQL PERCENT_RANK(): (rank - 1) / (n - 1)."""
@@ -105,7 +115,8 @@ fig.savefig(FIG / "workforce_index.png", dpi=150)
 plt.close(fig)
 
 # ===================================================================== B
-say("\n## B. Is provider supply related to mental-health outcomes?\n")
+
+say("\n## B. Is provider supply associated with counseling access?\n")
 gap = q("SELECT * FROM mart_state_gap")
 rho, p, n = spearman(gap.providers_per_100k_2020_22, gap.unmet_need_pct)
 say(f"- Providers per 100k vs **unmet counseling need** (n={n}): {describe_corr(rho, p)}")
@@ -160,7 +171,23 @@ say(f"\n- States in the top 10 under **every** scenario (most robust findings): 
 sens.to_csv(EXPORT / "analysis_gap_sensitivity.csv", index=False)
 
 # ===================================================================== D
-say("\n## D. Do higher-paying states retain more providers?\n")
+say("\n## D. Is reimbursement associated with provider count changes?\n")
+
+d = gap[[
+    "state",
+    "psychotherapy_payment_index",
+    "providers_2019_lfl",
+    "providers_2024_lfl"
+]].copy()
+
+d = d.rename(columns={
+    "providers_2019_lfl": "p2019",
+    "providers_2024_lfl": "p2024_lfl"
+})
+
+d["lfl_change_pct"] = 100 * (
+    d["p2024_lfl"] / d["p2019"] - 1
+)
 change = q("""
     SELECT state,
            sum(providers) FILTER (WHERE year = 2019) AS p2019,
@@ -183,7 +210,7 @@ for r in d.itertuples():
                 fontsize=7, xytext=(3, 2), textcoords="offset points")
 ax.axvline(1.0, color="grey", lw=0.8, ls="--")
 ax.axhline(0, color="grey", lw=0.8, ls="--")
-ax.set(title="Medicare psychotherapy rates vs provider retention",
+ax.set(title="Medicare psychotherapy rates vs provider count change",
        xlabel="60-min psychotherapy payment vs national (1.0 = national avg, 2024)",
        ylabel="Like-for-like provider change 2019-24 (%)")
 fig.tight_layout()
