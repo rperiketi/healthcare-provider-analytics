@@ -267,6 +267,26 @@ log("| Status | Check | Detail |")
 log("|---|---|---|")
 
 # -- completeness / keys
+invalid_npi = scalar("""
+    SELECT COUNT(*)
+    FROM bh_providers
+    WHERE npi IS NULL OR TRIM(npi) = ''
+""")
+
+check("Provider NPI populated",
+      invalid_npi == 0,
+      f"{invalid_npi:,} missing provider IDs")
+
+invalid_counts = scalar("""
+    SELECT COUNT(*)
+    FROM bh_providers
+    WHERE tot_benes IS NULL OR tot_benes <= 0
+       OR tot_services IS NULL OR tot_services <= 0
+""")
+
+check("Valid beneficiary and service counts",
+      invalid_counts == 0,
+      f"{invalid_counts:,} invalid rows")
 dup = scalar("SELECT count(*) - count(DISTINCT (year, npi)) FROM bh_providers")
 check("Unique NPI per year", dup == 0, f"{dup:,} duplicate (year, npi) pairs")
 
@@ -280,6 +300,14 @@ check("BH providers outside 50 states + DC (dropped)", True,
 
 n_states = scalar("SELECT count(DISTINCT state) FROM bh_providers")
 check("All 51 jurisdictions have BH providers", n_states == 51, f"{n_states} states")
+state_years = scalar("""
+    SELECT COUNT(DISTINCT (state, year))
+    FROM bh_providers
+""")
+
+check("Complete state-year coverage",
+      state_years == 51 * 6,
+      f"{state_years} of 306 expected combinations")
 
 # -- type parsing: values present in text but failed numeric conversion
 bad_num = scalar(f"""
@@ -338,15 +366,27 @@ check("CDC dates parsed", bad_dates == 0, f"{bad_dates:,} unparsed dates")
 sup = scalar("SELECT count(*) FROM cdc_mental_health WHERE is_suppressed")
 check("CDC suppressed estimates kept as NULL", True, f"{sup:,} rows flagged is_suppressed", "INFO")
 
-# ================================================================ 5. write parquet
+# ================================================================ 5. validation report
+
+log(f"\n**Result: {'FAILED' if failures else 'PASSED'}** ({failures} error-level failures)")
+
+REPORT.parent.mkdir(exist_ok=True)
+REPORT.write_text("\n".join(report))
+print(f"\nReport written to {REPORT}")
+
+if failures:
+    print("Validation failed. No new Parquet files exported.")
+    sys.exit(1)
+
+# ================================================================ 6. write parquet
+
 print("\nWriting Parquet ...")
-for t in ["bh_providers", "state_provider_totals", "bh_services_geo", "cdc_mental_health"]:
+
+for t in ["bh_providers", "state_provider_totals",
+          "bh_services_geo", "cdc_mental_health"]:
     path = (OUT / f"{t}.parquet").as_posix()
     con.execute(f"COPY {t} TO '{path}' (FORMAT parquet, COMPRESSION zstd)")
     print(f"  {path}")
 
-log(f"\n**Result: {'FAILED' if failures else 'PASSED'}** ({failures} error-level failures)")
-REPORT.parent.mkdir(exist_ok=True)
-REPORT.write_text("\n".join(report))
-print(f"\nReport written to {REPORT}")
-sys.exit(1 if failures else 0)
+con.close()
+sys.exit(0)
