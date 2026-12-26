@@ -64,19 +64,35 @@ WITH demand AS (
 ),
 supply_year AS (
     SELECT state, year,
-           sum(providers)   AS providers,
-           max(population)  AS population
+           SUM(providers) AS providers,
+           SUM(providers) FILTER (
+               WHERE bh_category <> 'Counselor / MFT'
+           ) AS providers_lfl,
+           MAX(population) AS population
     FROM fct_state_supply
     GROUP BY ALL
 ),
 supply AS (
     SELECT state,
-           avg(providers * 100000.0 / population) FILTER (WHERE year BETWEEN 2020 AND 2022)
-                                                   AS providers_per_100k_2020_22,
-           max(providers * 100000.0 / population) FILTER (WHERE year = 2024)
-                                                   AS providers_per_100k_2024,
-           max(providers) FILTER (WHERE year = 2019) AS providers_2019,
-           max(providers) FILTER (WHERE year = 2024) AS providers_2024
+           AVG(providers * 100000.0 / population)
+               FILTER (WHERE year BETWEEN 2020 AND 2022)
+               AS providers_per_100k_2020_22,
+
+           MAX(providers * 100000.0 / population)
+               FILTER (WHERE year = 2024)
+               AS providers_per_100k_2024,
+
+           MAX(providers) FILTER (WHERE year = 2019)
+               AS providers_2019,
+
+           MAX(providers) FILTER (WHERE year = 2024)
+               AS providers_2024,
+
+           MAX(providers_lfl) FILTER (WHERE year = 2019)
+               AS providers_2019_lfl,
+
+           MAX(providers_lfl) FILTER (WHERE year = 2024)
+               AS providers_2024_lfl
     FROM supply_year
     GROUP BY state
 ),
@@ -93,6 +109,12 @@ joined AS (
            sp.providers_per_100k_2020_22, sp.providers_per_100k_2024,
            sp.providers_2019, sp.providers_2024,
            round(100.0 * (sp.providers_2024 / sp.providers_2019 - 1), 1) AS providers_change_pct_2019_24,
+           sp.providers_2019_lfl,
+           sp.providers_2024_lfl,
+           ROUND(100.0 * (
+                 sp.providers_2024_lfl /
+                 NULLIF(sp.providers_2019_lfl, 0) - 1
+            ), 1) AS providers_change_pct_2019_24_lfl,
            r.psychotherapy_60min_payment_2024, r.psychotherapy_payment_index
     FROM dim_state s
     LEFT JOIN demand d USING (state)
